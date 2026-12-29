@@ -174,6 +174,21 @@ describe.each(markerClasses)(
       expect(calculate).toHaveBeenCalledTimes(1);
     });
 
+    test("removing the overlay cancels a deferred draw", () => {
+      const clusterer = new MarkerClusterer({ algorithm });
+      clusterer.getMap = jest.fn().mockReturnValue(map);
+      map.getProjection = jest.fn().mockReturnValue({});
+      clusterer.getProjection = jest.fn().mockReturnValue(null);
+      clusterer.onAdd();
+      clusterer.onRemove();
+
+      clusterer.getProjection = jest
+        .fn()
+        .mockReturnValue(new MapCanvasProjection());
+      clusterer.draw();
+      expect(calculate).not.toHaveBeenCalled();
+    });
+
     test("markerClusterer reset takes everything off the map and keeps cluster markers", () => {
       const single = new markerClass();
       const grouped = [new markerClass(), new markerClass()];
@@ -213,7 +228,7 @@ describe.each(markerClasses)(
       expect(markerClusterer["clusters"]).toEqual([]);
     });
 
-    describe("when taken off the map and put back", () => {
+    describe("overlay lifecycle", () => {
       const singles: [number, number][] = [
         [0, 0],
         [10, 10],
@@ -344,6 +359,43 @@ describe.each(markerClasses)(
           expect(setMapSpy).not.toHaveBeenCalled();
         }
       );
+
+      test("retries a deferred viewport render when the overlay is drawn", () => {
+        zoomedMap.getZoom = jest.fn().mockReturnValue(6);
+        const algorithm = new SuperClusterViewportAlgorithm({});
+        const calculate = jest.spyOn(algorithm, "calculate");
+        const reset = jest.spyOn(algorithm, "reset");
+        const clusterer = new MarkerClusterer({ algorithm, renderer });
+        clusterer.getMap = jest.fn().mockReturnValue(zoomedMap);
+        const getProjection = jest.fn().mockReturnValue(undefined);
+        clusterer.getProjection = getProjection;
+        const trigger = jest.spyOn(google.maps.event, "trigger").mockClear();
+
+        clusterer.onAdd();
+        clusterer.addMarker(makeMarkerAt([5, 5]));
+        clusterer.clearMarkers();
+        clusterer.render({ resetAlgorithm: true });
+        const markers = singles.map(makeMarkerAt);
+        clusterer.addMarkers(markers);
+        expect(trigger).not.toHaveBeenCalled();
+        expect(calculate).not.toHaveBeenCalled();
+        expect(reset).not.toHaveBeenCalled();
+
+        getProjection.mockReturnValue(projection);
+        clusterer.draw();
+        clusterer.draw();
+        expect(reset).toHaveBeenCalledTimes(1);
+        expect(calculate).toHaveBeenCalledTimes(1);
+        expect(calculate.mock.calls[0][0].mapCanvasProjection).toBe(projection);
+        expect(visible()).toHaveLength(markers.length);
+        markers.forEach((marker) => expect(visible()).toContain(marker));
+        expect(trigger.mock.calls.map((call) => call[1])).toEqual([
+          "clusteringbegin",
+          "clusteringend",
+        ]);
+        trigger.mockRestore();
+        clusterer.onRemove();
+      });
 
       test("markerClusterer render after a re-add without a projection draws once there is one", () => {
         zoomedMap.getZoom = jest.fn().mockReturnValue(6);

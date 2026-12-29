@@ -90,6 +90,8 @@ export class MarkerClusterer extends OverlayViewSafe {
   protected idleListener: google.maps.MapsEventListener | null = null;
   /** Set by `reset()`: the drawing is gone, whatever `changed` says. */
   protected redrawPending = false;
+  /** A render requested before the overlay projection was available. */
+  private pendingRender?: MarkerClustererRenderOptions;
 
   constructor({
     map,
@@ -183,19 +185,28 @@ export class MarkerClusterer extends OverlayViewSafe {
     resetAlgorithm = false,
   }: MarkerClustererRenderOptions = {}): void {
     const map = this.getMap();
-    if (map instanceof google.maps.Map && map.getProjection()) {
+    if (map instanceof google.maps.Map) {
+      // The map can be ready before the overlay has a MapCanvasProjection.
+      const mapCanvasProjection = map.getProjection() && this.getProjection();
+      const shouldReset = resetAlgorithm || this.pendingRender?.resetAlgorithm;
+      if (!mapCanvasProjection) {
+        this.pendingRender = { resetAlgorithm: shouldReset };
+        return;
+      }
+      this.pendingRender = undefined;
+
       google.maps.event.trigger(
         this,
         MarkerClustererEvents.CLUSTERING_BEGIN,
         this
       );
-      if (resetAlgorithm === true) {
+      if (shouldReset === true) {
         this.algorithm.reset?.();
       }
       const { clusters, changed } = this.algorithm.calculate({
         markers: this.markers,
         map,
-        mapCanvasProjection: this.getProjection(),
+        mapCanvasProjection,
       });
 
       // Allow algorithms to return flag on whether the clusters/markers have changed.
@@ -256,7 +267,13 @@ export class MarkerClusterer extends OverlayViewSafe {
     this.render();
   }
 
+  public draw(): void {
+    // Retry only deferred work. Normal map movement is handled on idle.
+    if (this.pendingRender) this.render();
+  }
+
   public onRemove(): void {
+    this.pendingRender = undefined;
     if (this.idleListener) google.maps.event.removeListener(this.idleListener);
     this.reset();
   }
